@@ -7,11 +7,21 @@ AGENTS_SKILLS_DIR="$HOME/.agents/skills"
 
 mkdir -p "$SKILLS_DIR" "$AGENTS_SKILLS_DIR"
 
+install_link() {
+  local target="$1" src="$2"
+  if [ -d "$target" ] && [ ! -L "$target" ]; then
+    local backup="${target}.bak-$(date +%Y%m%d%H%M%S)"
+    mv "$target" "$backup"
+    echo "[BACKUP] $target -> $backup"
+  fi
+  ln -sfn "$src" "$target"
+}
+
 for skill in "$REPO_DIR"/*/; do
   [ -f "$skill/SKILL.md" ] || continue
   name="$(basename "$skill")"
-  ln -sfn "$skill" "$SKILLS_DIR/$name"
-  ln -sfn "$skill" "$AGENTS_SKILLS_DIR/$name"
+  install_link "$SKILLS_DIR/$name" "$skill"
+  install_link "$AGENTS_SKILLS_DIR/$name" "$skill"
   chmod +x "$skill/run.sh" 2>/dev/null || true
   echo "[INSTALLED] $name -> $SKILLS_DIR/$name"
 done
