@@ -23,11 +23,11 @@ cd TestSkills
 ./install.sh
 ```
 
-默认会为仓库里的每个 skill 创建软链接到 `~/.claude/skills/<name>`（Claude Code 全局 skills 目录）和 `~/.agents/skills/<name>`。脚本可重复执行；若目标位置已有同名实体目录会先自动备份为 `<name>.bak-<时间戳>`。
+默认会为仓库里的每个 skill 创建软链接到 `~/.claude/skills/<name>`（Claude Code 全局 skills 目录）、`~/.agents/skills/<name>` 和 `${CODEX_HOME:-~/.codex}/skills/<name>`（Codex 全局 skills 目录）。脚本可重复执行；若目标位置已有同名实体目录会先自动备份为 `<name>.bak-<时间戳>`。
 
 也可以手动安装：把 `test-acceptance-docs/` 拷贝或软链到 `~/.claude/skills/` 下即可。
 
-安装后重启 Claude Code，输入 `/test-acceptance-docs` 或直接说“生成某项目的验收文档”即可触发。
+安装后重启 Claude Code / Codex，输入 `/test-acceptance-docs` 或直接说“生成某项目的验收文档”即可触发。
 
 ### 3. 直接使用（不装 skill）
 
