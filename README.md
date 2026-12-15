@@ -23,7 +23,7 @@ cd TestSkills
 ./install.sh
 ```
 
-默认会为仓库里的每个 skill 创建软链接到 `~/.claude/skills/<name>`（Claude Code 全局 skills 目录），并确认 `~/.agents/skills/<name>` 存在。脚本可重复执行。
+默认会为仓库里的每个 skill 创建软链接到 `~/.claude/skills/<name>`（Claude Code 全局 skills 目录）和 `~/.agents/skills/<name>`。脚本可重复执行；若目标位置已有同名实体目录会先自动备份为 `<name>.bak-<时间戳>`。
 
 也可以手动安装：把 `test-acceptance-docs/` 拷贝或软链到 `~/.claude/skills/` 下即可。
 

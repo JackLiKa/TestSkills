@@ -29,7 +29,7 @@ description: '生成标准化测试验收三件套：测试方案（docx）、�
 
 格式见 `references/field-spec.md`，或运行脚本 `--template` 输出完整模板。
 
-以下命令中 `SKILL_DIR` 指本 skill 所在目录（例如 `~/.agents/skills/test-acceptance-docs`，若用仓库默认安装则是 `~/dev/TestSkills/test-acceptance-docs`）。
+以下命令中 `SKILL_DIR` 指本 skill 所在目录（例如安装后的 `~/.claude/skills/test-acceptance-docs` 或 `~/.agents/skills/test-acceptance-docs`，或直接是克隆仓库里的 `test-acceptance-docs/` 目录）。
 
 要点：
 - `modules[].cases[]` 每条必须给 `name / expected / actual / result`，`result` 只能是 `通过 / 不通过 / 未测试 / 挂起`
