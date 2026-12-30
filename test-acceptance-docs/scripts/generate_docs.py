@@ -9,7 +9,9 @@ Usage:
 """
 import argparse
 import json
+import re
 import sys
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 
@@ -114,6 +116,103 @@ def require(d, key, default=""):
     return default if value is None else value
 
 
+# ------------------------------------------------------------ case quality
+PATH_RE = re.compile(r"^\s*(https?://|www\.|/[\w\-./%?=&#]*)(\s+[A-Za-z0-9_.\-]+)?\s*$")
+PLACEHOLDER_STEP_RE = re.compile(
+    r"执行用例名称所述操作|执行该用例|按用例名称操作|同用例名称|执行用例所述操作|"
+    r"按页面操作后得到预期行为|执行.*所述操作。?$"
+)
+PLACEHOLDER_EXPECTED = {
+    "按页面操作后得到预期行为",
+    "按頁面操作後得到預期行為",
+    "操作完成并得到对应结果",
+    "操作完成並得到對應結果",
+    "验证功能及恢复原状",
+    "驗證功能及恢復原狀",
+    "可完成操作并在对应页验证",
+    "可完成操作並在對應頁驗證",
+}
+
+
+def _s(value):
+    return "" if value is None else str(value).strip()
+
+
+def _is_path_only(text):
+    """True when text is just a URL/path (optionally followed by a viewport like 'desktop')."""
+    return bool(PATH_RE.match(_s(text)))
+
+
+def _duplicates(values):
+    seen, dups = set(), []
+    for v in values:
+        key = _s(v)
+        if not key:
+            continue
+        if key in seen and key not in dups:
+            dups.append(key)
+        seen.add(key)
+    return dups
+
+
+def _split_ids(value):
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [v.strip() for v in re.split(r"[,，、;\s]+", str(value)) if v.strip()]
+
+
+def case_quality_issues(case):
+    """Return list of human-readable completeness issues for one case dict."""
+    issues = []
+    name = _s(case.get("name"))
+    steps = _s(case.get("steps"))
+    expected = _s(case.get("expected"))
+    actual = _s(case.get("actual"))
+    result = _s(case.get("result")) or "未测试"
+    if not name:
+        issues.append("用例名称为空")
+    elif _is_path_only(name) or name.startswith(("http://", "https://")):
+        issues.append(f"用例名称只是路径/URL（{name}），应描述对象+动作+场景")
+    if not steps:
+        issues.append("步骤描述为空")
+    elif _is_path_only(steps):
+        issues.append(f"步骤描述只有 URL/路径（{steps}），缺少操作步骤")
+    elif PLACEHOLDER_STEP_RE.search(steps):
+        issues.append(f"步骤描述是占位模板（{steps}），需写具体操作步骤")
+    if not expected:
+        issues.append("预期结果为空")
+    elif expected in PLACEHOLDER_EXPECTED:
+        issues.append(f"预期结果是占位模板（{expected}），需写可观察的具体结果")
+    if result in ("通过", "不通过") and not actual:
+        issues.append(f"测试结论为“{result}”但实际结果为空")
+    if result not in RESULTS:
+        issues.append(f"测试结论“{result}”非法，可选: {' / '.join(RESULTS)}")
+    return issues
+
+
+def collect_quality_issues(modules):
+    """Collect per-case issues across modules: list of (case_id, [issues])."""
+    problems = []
+    for module in modules:
+        for idx, case in enumerate(module.get("cases") or [], 1):
+            cid = _s(case.get("id")) or f"{_s(module.get('name')) or '未命名模块'}#{idx}"
+            issues = case_quality_issues(case)
+            if issues:
+                problems.append((cid, issues))
+    return problems
+
+
+def format_quality_issues(problems, limit=80):
+    lines = []
+    for cid, issues in problems[:limit]:
+        lines.append(f"  {cid}: {'；'.join(issues)}")
+    if len(problems) > limit:
+        lines.append(f"  ……另有 {len(problems) - limit} 条问题用例未列出")
+    return "\n".join(lines)
+
+
 DEFAULTS = {
     "system": "",
     "version": "",
@@ -152,6 +251,8 @@ def normalize_spec(spec):
         proj.setdefault(k, v)
     name = proj["name"]
     doc_version = proj["doc_version"] or proj["version"]
+    if not _s(doc_version):
+        raise ValueError("project.doc_version（或 project.version）不能为空")
     if not proj["plan_title"]:
         proj["plan_title"] = f"{name}测试方案"
     if not proj["report_title"]:
@@ -167,6 +268,8 @@ def normalize_spec(spec):
         module.setdefault("priority", "普通")
         module.setdefault("focus", "")
         module.setdefault("cases", [])
+        if not _s(module["name"]):
+            raise ValueError("modules[].name 不能为空")
         for idx, case in enumerate(module["cases"], 1):
             case.setdefault("id", "")
             if not case["id"]:
@@ -183,11 +286,11 @@ def normalize_spec(spec):
             case.setdefault("actual", "")
             case.setdefault("result", "未测试")
             case.setdefault("defect_ids", "")
+            if isinstance(case["defect_ids"], (list, tuple)):
+                case["defect_ids"] = ",".join(str(v) for v in case["defect_ids"] if str(v).strip())
             case.setdefault("remark", "")
             case.setdefault("maintainer", "")
             case.setdefault("link", "")
-            if case["result"] == "通过" and not case["actual"]:
-                case["actual"] = case["expected"]
             if case["result"] not in RESULTS:
                 raise ValueError(
                     f"用例 {case['id']} 的测试结论 '{case['result']}' 非法，可选: {RESULTS}"
@@ -195,10 +298,27 @@ def normalize_spec(spec):
         if not module["focus"]:
             names = []
             for c in module["cases"]:
-                name = str(c["name"]).strip()
+                name = _s(c["name"])
                 if name and name not in names:
                     names.append(name)
             module["focus"] = "；".join(names)
+    problems = collect_quality_issues(spec["modules"])
+    if problems:
+        raise ValueError(
+            f"用例数据质量校验未通过（{len(problems)} 条）：\n"
+            + format_quality_issues(problems)
+            + "\n请补全用例名称/步骤描述/预期结果/实际结果后重试；"
+            "用例名称须为“对象+动作+场景”，步骤须写具体操作，预期须写可观察结果。"
+        )
+    dup_case_ids = _duplicates(
+        c["id"] for m in spec["modules"] for c in m["cases"]
+    )
+    if dup_case_ids:
+        raise ValueError(f"用例编号重复：{dup_case_ids[:10]}")
+    module_ids = [str(m.get("id") or "").lstrip("#") for m in spec["modules"] if m.get("id")]
+    dup_module_ids = _duplicates(module_ids)
+    if dup_module_ids:
+        raise ValueError(f"模块 id 重复：{dup_module_ids[:10]}")
     for defect in spec["defects"]:
         defect.setdefault("id", "")
         defect.setdefault("title", "")
@@ -208,6 +328,32 @@ def normalize_spec(spec):
         defect.setdefault("owner", "")
         defect.setdefault("creator", "")
         defect.setdefault("created_at", "")
+        if not _s(defect["title"]):
+            raise ValueError(f"缺陷 {defect['id'] or '(无ID)'} 的 title 不能为空")
+    duplicate_defect_ids = _duplicates(
+        str(d.get("id") or "").strip() for d in spec["defects"] if str(d.get("id") or "").strip()
+    )
+    if duplicate_defect_ids:
+        raise ValueError(f"缺陷 ID 重复：{duplicate_defect_ids[:10]}")
+    known_defect_ids = {
+        str(d.get("id") or "").strip().lstrip("#") for d in spec["defects"] if d.get("id")
+    }
+    known_module_ids = set(module_ids)
+    for defect in spec["defects"]:
+        mid = str(defect["module_id"] or "").lstrip("#")
+        if mid and known_module_ids and mid not in known_module_ids:
+            raise ValueError(
+                f"缺陷 {defect['id']} 的 module_id “{defect['module_id']}” 不在 modules[].id 中"
+            )
+    if known_defect_ids:
+        for module in spec["modules"]:
+            for case in module["cases"]:
+                for ref in _split_ids(case.get("defect_ids")):
+                    if ref.lstrip("#") not in known_defect_ids:
+                        raise ValueError(
+                            f"用例 {case['id']} 引用了不存在的缺陷 {ref}"
+                        )
+    return spec
     return spec
 
 
@@ -854,6 +1000,55 @@ def verify_dir(out_dir):
     fail_n = sum(1 for r in xlsx_rows if r[result_col] == "不通过")
     unexec_n = sum(1 for r in xlsx_rows if r[result_col] in ("未测试", "挂起"))
     modules_with_cases = {str(r[module_col]).strip() for r in xlsx_rows if r[module_col]}
+
+    def _cell(row, name):
+        i = col.get(name)
+        return row[i] if i is not None and i < len(row) else None
+
+    quality_problems = []
+    for row in xlsx_rows:
+        case = {
+            "id": _s(_cell(row, "用例编号")),
+            "name": _cell(row, "用例名称"),
+            "steps": _cell(row, "步骤描述"),
+            "expected": _cell(row, "预期结果"),
+            "actual": _cell(row, "实际结果"),
+            "result": _cell(row, "测试结论"),
+        }
+        issues = case_quality_issues(case)
+        if issues:
+            quality_problems.append((case["id"] or "(无编号)", issues))
+    if quality_problems:
+        errors.append(
+            f"用例明细存在 {len(quality_problems)} 条数据不完整/占位问题：\n"
+            + format_quality_issues(quality_problems, limit=20)
+        )
+    missing_module = [
+        _s(_cell(row, "用例编号")) for row in xlsx_rows if not _s(_cell(row, "二级模块"))
+    ]
+    if missing_module:
+        errors.append(f"{len(missing_module)} 条用例的二级模块为空，如 {missing_module[:5]}")
+
+    dup_case_ids = _duplicates(_cell(row, "用例编号") for row in xlsx_rows)
+    if dup_case_ids:
+        errors.append(f"用例编号重复：{dup_case_ids[:10]}")
+
+    defect_id_col = col.get("缺陷ID")
+    known_defects = set()
+    if defects is not None:
+        wbd = load_workbook(defects, data_only=True)
+        wsd = wbd.active
+        for r in wsd.iter_rows(min_row=2, values_only=True):
+            if r and r[0] is not None and _s(r[0]):
+                known_defects.add(_s(r[0]).lstrip("#"))
+    if defect_id_col is not None:
+        for row in xlsx_rows:
+            for ref in _split_ids(_cell(row, "缺陷ID")):
+                if known_defects and ref.lstrip("#") not in known_defects:
+                    errors.append(
+                        f"用例 {_s(_cell(row, '用例编号'))} 引用了不存在的缺陷 {ref}"
+                    )
+                    break
 
     report_tables = _docx_tables(report)
     if len(report_tables) < 2:

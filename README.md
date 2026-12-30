@@ -51,6 +51,16 @@ test-acceptance-docs/run.sh --verify out/              # 校验一致性（必�
 
 字段说明见 `test-acceptance-docs/references/field-spec.md`，解析已有 docx/xlsx 的方法见 `test-acceptance-docs/references/input-formats.md`。
 
+### 数据质量门禁
+
+生成前和 `--verify` 都会检查，不合格直接报错并列出用例编号/问题，不会静默生成：
+
+- 用例 `name` 不能为空、不能只是路径/URL（如 `/en desktop`），需写“对象+动作+场景”
+- 用例 `steps` 不能为空、不能只有 URL/路径、不能用“执行用例名称所述操作”等占位模板
+- 用例 `expected` 不能为空、不能用“按页面操作后得到预期行为”等占位话术
+- 结论为 `通过`/`不通过` 时 `actual` 必须填写（不再自动用预期结果填充）
+- `modules[].name` 不能为空；模块 id、用例编号、缺陷 ID 不得重复；缺陷的 `module_id` 须存在于 `modules[].id`；用例 `defect_ids` 引用的缺陷须存在于 `defects[]`；`project.doc_version` 或 `version` 不能为空
+
 ### 示例
 
 ```bash
@@ -64,7 +74,7 @@ test-acceptance-docs/run.sh --verify out/              # 校验一致性（必�
 ./tests/smoke.sh
 ```
 
-会依次执行模板生成、示例生成、校验通过、以及故意改坏用例表后校验失败的检查。
+会依次执行模板生成、示例生成、校验通过、故意改坏用例表后校验失败、数据质量门禁（空步骤/纯URL步骤/路径名称/占位预期）、手改造成空步骤的拦截、以及缺陷引用/重复编号/模块关联/缺失版本等一致性检查。
 
 ## 目录
 
